@@ -93,14 +93,10 @@ impl ProverEvaluate for PermutationCheckTestPlan {
                 col
             })
             .collect_in::<BumpVec<_>>(alloc);
-        let alpha = builder.consume_post_result_challenge();
-        let beta = builder.consume_post_result_challenge();
         // Perform final permutation check
         final_round_evaluate_permutation_check(
             builder,
             alloc,
-            alpha,
-            beta,
             alloc.alloc_slice_fill_copy(source_table.num_rows(), true),
             &source_columns,
             &candidate_columns,
@@ -135,9 +131,6 @@ impl ProofPlan for PermutationCheckTestPlan {
         _chi_eval_map: &IndexMap<TableRef, (S, usize)>,
         _params: &[LiteralValue],
     ) -> Result<TableEvaluation<S>, ProofError> {
-        // Get the challenges from the builder
-        let alpha = builder.try_consume_post_result_challenge()?;
-        let beta = builder.try_consume_post_result_challenge()?;
         let num_columns = self.source_columns.len();
         // Get the columns
         let column_evals = builder.try_consume_final_round_mle_evaluations(num_columns)?;
@@ -149,8 +142,6 @@ impl ProofPlan for PermutationCheckTestPlan {
         // Evaluate the verifier
         verify_permutation_check(
             builder,
-            alpha,
-            beta,
             chi_eval,
             &column_evals,
             &candidate_permutation_evals,

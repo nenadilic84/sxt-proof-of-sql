@@ -17,8 +17,6 @@ use num_traits::{One, Zero};
 pub(crate) fn final_round_evaluate_permutation_check<'a, S: Scalar>(
     builder: &mut FinalRoundBuilder<'a, S>,
     alloc: &'a Bump,
-    alpha: S,
-    beta: S,
     chi: &'a [bool],
     columns: &[Column<'a, S>],
     candidate_subset: &[Column<'a, S>],
@@ -32,6 +30,8 @@ pub(crate) fn final_round_evaluate_permutation_check<'a, S: Scalar>(
         !columns.is_empty(),
         "The number of source columns should be greater than 0"
     );
+    let alpha = builder.consume_post_result_challenge();
+    let beta = builder.consume_post_result_challenge();
     // Fold the columns
     let c_fold = alloc.alloc_slice_fill_copy(chi.len(), Zero::zero());
     fold_columns(c_fold, alpha, beta, columns);
@@ -87,8 +87,6 @@ pub(crate) fn final_round_evaluate_permutation_check<'a, S: Scalar>(
 
 pub(crate) fn verify_permutation_check<S: Scalar>(
     builder: &mut impl VerificationBuilder<S>,
-    alpha: S,
-    beta: S,
     chi_eval: S,
     column_evals: &[S],
     candidate_evals: &[S],
@@ -99,6 +97,8 @@ pub(crate) fn verify_permutation_check<S: Scalar>(
             error: "The number of source and candidate columns should be equal",
         });
     }
+    let alpha = builder.try_consume_post_result_challenge()?;
+    let beta = builder.try_consume_post_result_challenge()?;
     let c_fold_eval = fold_vals(beta, column_evals);
     let d_fold_eval = fold_vals(beta, candidate_evals);
     let c_star_eval = builder.try_consume_final_round_mle_evaluation()?;
@@ -143,7 +143,6 @@ mod tests {
         },
     };
     use bumpalo::Bump;
-    use std::collections::VecDeque;
 
     #[test]
     fn we_can_do_permutation_check() {
@@ -152,12 +151,10 @@ mod tests {
         let candidate_table = borrowed_bigint::<TestScalar>("c", [2, 3, 1], &alloc).1;
         let first_round_builder: FirstRoundBuilder<'_, _> = FirstRoundBuilder::new(3);
         let mut final_round_builder: FinalRoundBuilder<TestScalar> =
-            FinalRoundBuilder::new(3, VecDeque::new());
+            FinalRoundBuilder::new(3, [TestScalar::TWO, TestScalar::TEN].into());
         final_round_evaluate_permutation_check(
             &mut final_round_builder,
             &alloc,
-            TestScalar::TWO,
-            TestScalar::TEN,
             &[true, true, true],
             &[column],
             &[candidate_table],
@@ -166,13 +163,11 @@ mod tests {
             3,
             &first_round_builder,
             &final_round_builder,
-            Vec::new(),
+            vec![TestScalar::TWO, TestScalar::TEN],
             3,
             |verification_builder, chi_eval, evaluation_point| {
                 verify_permutation_check(
                     verification_builder,
-                    TestScalar::TWO,
-                    TestScalar::TEN,
                     chi_eval,
                     &[column.inner_product(evaluation_point)],
                     &[candidate_table.inner_product(evaluation_point)],

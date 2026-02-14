@@ -1,13 +1,12 @@
 use crate::{
-    base::{database::Column, proof::ProofError, scalar::Scalar, slice_ops},
+    base::{database::Column, proof::ProofError, scalar::Scalar},
     sql::{
         proof::{FinalRoundBuilder, SumcheckSubpolynomialType, VerificationBuilder},
-        proof_plans::{fold_columns, fold_vals},
+        proof_gadgets::fold_log_expr::FoldLogExpr,
     },
 };
 use alloc::{boxed::Box, vec};
 use bumpalo::Bump;
-use num_traits::{One, Zero};
 
 /// Perform final round evaluation of the permutation check.
 ///
@@ -30,24 +29,14 @@ pub(crate) fn final_round_evaluate_permutation_check<'a, S: Scalar>(
         !columns.is_empty(),
         "The number of source columns should be greater than 0"
     );
-    let alpha = builder.consume_post_result_challenge();
-    let beta = builder.consume_post_result_challenge();
-    // Fold the columns
-    let c_fold = alloc.alloc_slice_fill_copy(chi.len(), Zero::zero());
-    fold_columns(c_fold, alpha, beta, columns);
-    let d_fold = alloc.alloc_slice_fill_copy(chi.len(), Zero::zero());
-    fold_columns(d_fold, alpha, beta, candidate_subset);
-
-    let c_star = alloc.alloc_slice_copy(c_fold);
-    slice_ops::add_const::<S, S>(c_star, One::one());
-    slice_ops::batch_inversion(c_star);
-
-    let d_star = alloc.alloc_slice_copy(d_fold);
-    slice_ops::add_const::<S, S>(d_star, One::one());
-    slice_ops::batch_inversion(d_star);
-
-    builder.produce_intermediate_mle(c_star as &[_]);
-    builder.produce_intermediate_mle(d_star as &[_]);
+    let fold_gadget = FoldLogExpr::new(
+        builder.consume_post_result_challenge(),
+        builder.consume_post_result_challenge(),
+    );
+    let (c_star, _) =
+        fold_gadget.final_round_evaluate_with_chi(builder, alloc, columns, chi.len(), chi);
+    let (d_star, _) =
+        fold_gadget.final_round_evaluate_with_chi(builder, alloc, candidate_subset, chi.len(), chi);
 
     // sum c_star - d_star = 0
     builder.produce_sumcheck_subpolynomial(
@@ -55,32 +44,6 @@ pub(crate) fn final_round_evaluate_permutation_check<'a, S: Scalar>(
         vec![
             (S::one(), vec![Box::new(c_star as &[_])]),
             (-S::one(), vec![Box::new(d_star as &[_])]),
-        ],
-    );
-
-    // c_star + c_fold * c_star - chi = 0
-    builder.produce_sumcheck_subpolynomial(
-        SumcheckSubpolynomialType::Identity,
-        vec![
-            (S::one(), vec![Box::new(c_star as &[_])]),
-            (
-                S::one(),
-                vec![Box::new(c_star as &[_]), Box::new(c_fold as &[_])],
-            ),
-            (-S::one(), vec![Box::new(chi as &[_])]),
-        ],
-    );
-
-    // d_star + d_fold * d_star - chi = 0
-    builder.produce_sumcheck_subpolynomial(
-        SumcheckSubpolynomialType::Identity,
-        vec![
-            (S::one(), vec![Box::new(d_star as &[_])]),
-            (
-                S::one(),
-                vec![Box::new(d_star as &[_]), Box::new(d_fold as &[_])],
-            ),
-            (-S::one(), vec![Box::new(chi as &[_])]),
         ],
     );
 }
@@ -97,32 +60,22 @@ pub(crate) fn verify_permutation_check<S: Scalar>(
             error: "The number of source and candidate columns should be equal",
         });
     }
-    let alpha = builder.try_consume_post_result_challenge()?;
-    let beta = builder.try_consume_post_result_challenge()?;
-    let c_fold_eval = fold_vals(beta, column_evals);
-    let d_fold_eval = fold_vals(beta, candidate_evals);
-    let c_star_eval = builder.try_consume_final_round_mle_evaluation()?;
-    let d_star_eval = builder.try_consume_final_round_mle_evaluation()?;
+    let fold_gadget = FoldLogExpr::new(
+        builder.try_consume_post_result_challenge()?,
+        builder.try_consume_post_result_challenge()?,
+    );
+    let c_star_eval = fold_gadget
+        .verify_evaluate(builder, column_evals, chi_eval)?
+        .0;
+    let d_star_eval = fold_gadget
+        .verify_evaluate(builder, candidate_evals, chi_eval)?
+        .0;
 
     // sum c_star - d_star = 0
     builder.try_produce_sumcheck_subpolynomial_evaluation(
         SumcheckSubpolynomialType::ZeroSum,
         c_star_eval - d_star_eval,
         1,
-    )?;
-
-    // c_star + c_fold * c_star - chi = 0
-    builder.try_produce_sumcheck_subpolynomial_evaluation(
-        SumcheckSubpolynomialType::Identity,
-        (S::ONE + alpha * c_fold_eval) * c_star_eval - chi_eval,
-        2,
-    )?;
-
-    // d_star + d_fold * d_star - chi = 0
-    builder.try_produce_sumcheck_subpolynomial_evaluation(
-        SumcheckSubpolynomialType::Identity,
-        (S::ONE + alpha * d_fold_eval) * d_star_eval - chi_eval,
-        2,
     )?;
 
     Ok(())
